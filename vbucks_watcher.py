@@ -34,6 +34,25 @@ def gql(query, variables, root="Catalog"):
     r.raise_for_status()
     return r.json()["data"][root]
 
+# Microsoft Store product IDs (the last part of an xbox.com store link)
+XBOX_IDS = ["9N16XHX3MB1R", "9NKV4GWZZ2SS", "9NLXT9WNM79M", "9NT5L55WHW80",  # V-Bucks
+            "9NTG2JFPT2DC", "9PN1SD8ZPW42", "BXGW0P1KRVPS", "9PMKNG2G4390"]  # packs
+
+def fetch_xbox(country):
+    r = requests.get("https://displaycatalog.mp.microsoft.com/v7.0/products", timeout=30,
+                     params={"bigIds": ",".join(XBOX_IDS), "market": country, "languages": "en-us"})
+    r.raise_for_status()
+    out = {}
+    for product in r.json()["Products"]:
+        title = "XBOX " + product["LocalizedProperties"][0]["ProductTitle"]
+        for sku in product["DisplaySkuAvailabilities"]:
+            for a in sku["Availabilities"]:
+                price = a.get("OrderManagementData", {}).get("Price", {})
+                if "Purchase" in a.get("Actions", []) and price.get("ListPrice", 0) > 0:
+                    out.setdefault("xbox:" + product["ProductId"],
+                                   (title, price["ListPrice"], price["CurrencyCode"]))
+    return out
+
 def resolve_slugs():
     for slug in list(SLUGS):
         try:
@@ -122,6 +141,14 @@ def check(state):
                 prices.setdefault(oid, {})[c] = v
         except Exception as e:
             print(f"{c}: failed ({e})")
+        try:
+            found = fetch_xbox(c)
+            if not found:
+                print(f"{c}: Xbox returned no prices")
+            for oid, v in found.items():
+                prices.setdefault(oid, {})[c] = v
+        except Exception as e:
+            print(f"{c}: Xbox failed ({e})")
         time.sleep(random.uniform(1, 3))   # be gentle, avoid getting blocked
     if not prices:
         print("WARNING: no V-Bucks offers found, the bot is NOT watching anything.")
