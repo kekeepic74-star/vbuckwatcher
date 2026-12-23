@@ -1,0 +1,109 @@
+"""Fortnite V-Bucks price watcher. Read-only: it only checks prices and alerts.
+Setup: pip install curl_cffi requests
+Run:   python vbucks_watcher.py          (add --once for a single check)
+Optional: set DISCORD_WEBHOOK to get alerts in Discord."""
+import json, os, random, re, statistics, sys, time
+from pathlib import Path
+import requests
+from curl_cffi import requests as browser  # looks like a real browser to Cloudflare
+
+COUNTRIES = ["HU", "US", "DE", "PL", "CZ", "RO", "GB", "TR", "BR", "AR",
+             "IN", "JP", "MX", "UA", "KZ", "NO", "CH", "ZA"]
+INTERVAL = 300          # seconds between rounds
+VS_WORLD = 0.50         # alert if under 50% of the median of all countries
+VS_BEFORE = 0.60        # alert if under 60% of the last seen price there
+STATE = Path("vbucks_state.json")
+# If the search misses a pack, add it here as (namespace, offer_id)
+EXTRA_OFFERS = []
+
+FIELDS = """title id namespace price(country:$country){totalPrice{
+ discountPrice currencyCode currencyInfo{decimals}}}"""
+SEARCH = """query s($country:String!,$keywords:String){Catalog{searchStore(
+ country:$country,keywords:$keywords,count:100){elements{%s}}}}""" % FIELDS
+ONE = """query o($ns:String!,$id:String!,$country:String!){Catalog{
+ catalogOffer(namespace:$ns,id:$id){%s}}}""" % FIELDS
+
+def gql(query, variables):
+    r = browser.post("https://store.epicgames.com/graphql", impersonate="chrome",
+                     json={"query": query, "variables": variables}, timeout=30)
+    r.raise_for_status()
+    return r.json()["data"]["Catalog"]
+
+def fetch(country):
+    offers = gql(SEARCH, {"country": country, "keywords": "V-Bucks"})["searchStore"]["elements"]
+    for ns, oid in EXTRA_OFFERS:
+        offers.append(gql(ONE, {"ns": ns, "id": oid, "country": country})["catalogOffer"])
+    out = {}
+    for o in offers:
+        if not re.search(r"v-?bucks", o["title"], re.I) or not o.get("price"):
+            continue
+        p = o["price"]["totalPrice"]
+        amount = p["discountPrice"] / 10 ** p["currencyInfo"]["decimals"]
+        if amount > 0:
+            out[o["id"]] = (o["title"], amount, p["currencyCode"])
+    return out
+
+def find_errors(prices, rates, last):
+    """prices: {offer_id: {country: (title, amount, currency)}}"""
+    alerts = []
+    for oid, by_country in prices.items():
+        usd = {c: v[1] / rates[v[2]] for c, v in by_country.items() if v[2] in rates}
+        if not usd:
+            continue
+        median = statistics.median(usd.values())
+        for c, value in usd.items():
+            title, amount, cur = by_country[c]
+            old = last.get(f"{oid}:{c}")
+            why = []
+            if len(usd) >= 4 and value < median * VS_WORLD:
+                why.append(f"world median is ${median:.2f}")
+            if old and old[1] == cur and amount < old[0] * VS_BEFORE:
+                why.append(f"was {old[0]:g} {cur}")
+            if why:
+                alerts.append((f"{oid}:{c}:{amount}",
+                    f"PRICE ERROR? {title} [{c}] {amount:g} {cur} (${value:.2f}), " + ", ".join(why)))
+    return alerts
+
+def notify(text):
+    print(text, flush=True)
+    hook = os.getenv("DISCORD_WEBHOOK")
+    if hook:
+        requests.post(hook, json={"content": text}, timeout=15).raise_for_status()
+
+def check(state):
+    rates = requests.get("https://open.er-api.com/v6/latest/USD", timeout=30).json()["rates"]
+    prices = {}
+    for c in COUNTRIES:
+        try:
+            for oid, v in fetch(c).items():
+                prices.setdefault(oid, {})[c] = v
+        except Exception as e:
+            print(f"{c}: failed ({e})")
+        time.sleep(random.uniform(1, 3))   # be gentle, avoid getting blocked
+    if not prices:
+        print("WARNING: no V-Bucks offers found, the bot is NOT watching anything.")
+        return
+    for oid, by_c in sorted(prices.items()):
+        usd = {c: v[1] / rates[v[2]] for c, v in by_c.items() if v[2] in rates}
+        if usd:
+            best = min(usd, key=usd.get)
+            print(f"{by_c[best][0]}: cheapest {best} ${usd[best]:.2f} ({len(usd)} countries)")
+    for key, text in find_errors(prices, rates, state["last"]):
+        if key not in state["sent"]:
+            notify(text)
+            state["sent"].append(key)
+    for oid, by_c in prices.items():
+        for c, v in by_c.items():
+            state["last"][f"{oid}:{c}"] = [v[1], v[2]]
+    STATE.write_text(json.dumps(state))
+
+if __name__ == "__main__":
+    state = json.loads(STATE.read_text()) if STATE.exists() else {"last": {}, "sent": []}
+    while True:
+        try:
+            check(state)
+        except Exception as e:
+            print(f"Round failed: {e}")
+        if "--once" in sys.argv:
+            break
+        time.sleep(INTERVAL)
