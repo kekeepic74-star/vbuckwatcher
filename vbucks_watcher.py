@@ -71,6 +71,7 @@ def notify(text):
         requests.post(hook, json={"content": text}, timeout=15).raise_for_status()
 
 def check(state):
+      if os.getenv("TEST_ALERT"): notify("Test alert from vbucks-watch")
     rates = requests.get("https://open.er-api.com/v6/latest/USD", timeout=30).json()["rates"]
     prices = {}
     for c in COUNTRIES:
