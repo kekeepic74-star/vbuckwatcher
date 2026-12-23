@@ -15,6 +15,8 @@ VS_BEFORE = 0.60        # alert if under 60% of the last seen price there
 STATE = Path("vbucks_state.json")
 # If the search misses a pack, add it here as (namespace, offer_id)
 EXTRA_OFFERS = []
+# Store pages to watch too: the part of the link after /p/
+SLUGS = ["fortnite--2700-v-bucks"]
 
 FIELDS = """title id namespace price(country:$country){totalPrice{
  discountPrice currencyCode currencyInfo{decimals}}}"""
@@ -23,16 +25,34 @@ SEARCH = """query s($country:String!,$keywords:String){Catalog{searchStore(
 ONE = """query o($ns:String!,$id:String!,$country:String!){Catalog{
  catalogOffer(namespace:$ns,id:$id){%s}}}""" % FIELDS
 
-def gql(query, variables):
+MAPPING = """query m($slug:String!){StorePageMapping{mapping(pageSlug:$slug){
+ sandboxId mappings{offerId}}}}"""
+
+def gql(query, variables, root="Catalog"):
     r = browser.post("https://store.epicgames.com/graphql", impersonate="chrome",
                      json={"query": query, "variables": variables}, timeout=30)
     r.raise_for_status()
-    return r.json()["data"]["Catalog"]
+    return r.json()["data"][root]
+
+def resolve_slugs():
+    for slug in list(SLUGS):
+        try:
+            m = gql(MAPPING, {"slug": slug}, "StorePageMapping")["mapping"]
+            EXTRA_OFFERS.append((m["sandboxId"], m["mappings"]["offerId"]))
+            SLUGS.remove(slug)
+            print(f"{slug}: offer found")
+        except Exception as e:
+            print(f"{slug}: could not get offer ID ({e!r})")
 
 def fetch(country):
     offers = gql(SEARCH, {"country": country, "keywords": "V-Bucks"})["searchStore"]["elements"]
     for ns, oid in EXTRA_OFFERS:
-        offers.append(gql(ONE, {"ns": ns, "id": oid, "country": country})["catalogOffer"])
+        try:
+            offer = gql(ONE, {"ns": ns, "id": oid, "country": country})["catalogOffer"]
+            if offer:
+                offers.append(offer)
+        except Exception as e:
+            print(f"{country}: extra offer {oid} failed ({e})")
     out = {}
     for o in offers:
         if not re.search(r"v-?bucks", o["title"], re.I) or not o.get("price"):
@@ -71,9 +91,9 @@ def notify(text):
         requests.post(hook, json={"content": text}, timeout=15).raise_for_status()
 
 def check(state):
-      if os.getenv("TEST_ALERT"): notify("Test alert from vbucks-watch")
     rates = requests.get("https://open.er-api.com/v6/latest/USD", timeout=30).json()["rates"]
     prices = {}
+    resolve_slugs()
     for c in COUNTRIES:
         try:
             for oid, v in fetch(c).items():
