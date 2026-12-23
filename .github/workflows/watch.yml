@@ -10,17 +10,23 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 10
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      - uses: actions/checkout@v5
+      - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install curl_cffi requests
-      - uses: actions/cache@v4   # keeps the last prices between runs
+      - uses: actions/cache@v5   # keeps the last prices between runs
         with:
           path: vbucks_state.json
           key: vbucks-state-${{ github.run_id }}
           restore-keys: vbucks-state-
+      - name: Discord test (manual runs only)
+        if: github.event_name == 'workflow_dispatch'
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          curl --fail-with-body -sS -H "Content-Type: application/json" \
+            -d '{"content":"Test: vbucks-watch can post here"}' "$DISCORD_WEBHOOK"
       - run: python vbucks_watcher.py --once
         env:
-          TEST_ALERT: "1"
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
