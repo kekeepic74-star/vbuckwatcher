@@ -22,4 +22,5 @@ jobs:
           restore-keys: vbucks-state-
       - run: python vbucks_watcher.py --once
         env:
+          TEST_ALERT: "1"
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
