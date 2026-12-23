@@ -1,0 +1,25 @@
+name: vbucks-watch
+on:
+  schedule:
+    - cron: "2-59/5 * * * *"   # about every 5 minutes (UTC)
+  workflow_dispatch:           # adds a "Run workflow" button
+concurrency:
+  group: vbucks-watch
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - run: pip install curl_cffi requests
+      - uses: actions/cache@v4   # keeps the last prices between runs
+        with:
+          path: vbucks_state.json
+          key: vbucks-state-${{ github.run_id }}
+          restore-keys: vbucks-state-
+      - run: python vbucks_watcher.py --once
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
