@@ -45,7 +45,14 @@ def resolve_slugs():
             print(f"{slug}: could not get offer ID ({e!r})")
 
 def fetch(country):
-    offers = gql(SEARCH, {"country": country, "keywords": "V-Bucks"})["searchStore"]["elements"]
+    def search(words):
+        return gql(SEARCH, {"country": country, "keywords": words})["searchStore"]["elements"]
+    offers = search("V-Bucks")
+    try:  # paid bundles/packs: everything in Fortnite's own catalogue ("fn")
+        offers += [o for o in search("Fortnite") if o.get("namespace") == "fn"]
+    except Exception as e:
+        print(f"{country}: bundle search failed ({e})")
+    linked = {oid for _, oid in EXTRA_OFFERS}
     for ns, oid in EXTRA_OFFERS:
         try:
             offer = gql(ONE, {"ns": ns, "id": oid, "country": country})["catalogOffer"]
@@ -55,7 +62,8 @@ def fetch(country):
             print(f"{country}: extra offer {oid} failed ({e})")
     out = {}
     for o in offers:
-        if not re.search(r"v-?bucks", o["title"], re.I) or not o.get("price"):
+        wanted = o.get("namespace") == "fn" or o["id"] in linked or re.search(r"v-?bucks", o["title"], re.I)
+        if not wanted or not o.get("price"):
             continue
         p = o["price"]["totalPrice"]
         amount = p["discountPrice"] / 10 ** p["currencyInfo"]["decimals"]
@@ -76,12 +84,12 @@ def find_errors(prices, rates, last):
             old = last.get(f"{oid}:{c}")
             why = []
             if len(usd) >= 4 and value < median * VS_WORLD:
-                why.append(f"world median is ${median:.2f}")
+                why.append(f"world median is {median * rates['HUF']:,.0f} Ft")
             if old and old[1] == cur and amount < old[0] * VS_BEFORE:
                 why.append(f"was {old[0]:g} {cur}")
             if why:
                 alerts.append((f"{oid}:{c}:{amount}",
-                    f"PRICE ERROR? {title} [{c}] {amount:g} {cur} (${value:.2f}), " + ", ".join(why)))
+                    f"PRICE ERROR? {title} [{c}] {amount:g} {cur} (~{value * rates['HUF']:,.0f} Ft), " + ", ".join(why)))
     return alerts
 
 def notify(text):
@@ -98,7 +106,7 @@ def report(prices, rates):
         for c, (title, amount, cur) in by_c.items():
             usd = amount / rates[cur] if cur in rates else None
             rows.append((usd if usd is not None else float("inf"), c, amount, cur, usd))
-        lines = [f"{c}  {amount:>12,.2f} {cur}  = " + (f"${usd:,.2f}" if usd is not None else "?")
+        lines = [f"{c}  {amount:>12,.2f} {cur}  = " + (f"{usd * rates['HUF']:,.0f} Ft" if usd is not None else "?")
                  for _, c, amount, cur, usd in sorted(rows)]
         title = next(iter(by_c.values()))[0]
         messages.append(f"**{title}**\n```\n" + "\n".join(lines) + "\n```")
@@ -122,14 +130,14 @@ def check(state):
         usd = {c: v[1] / rates[v[2]] for c, v in by_c.items() if v[2] in rates}
         if usd:
             best = min(usd, key=usd.get)
-            print(f"{by_c[best][0]}: cheapest {best} ${usd[best]:.2f} ({len(usd)} countries)")
+            print(f"{by_c[best][0]}: cheapest {best} {usd[best] * rates['HUF']:,.0f} Ft ({len(usd)} countries)")
     # Full list: on manual runs, and whenever a local price changes
     changed = any(state["last"].get(f"{o}:{c}") != [v[1], v[2]]
                   for o, by_c in prices.items() for c, v in by_c.items())
     if changed or os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":
         for message in report(prices, rates):
             notify(message)
-            time.sleep(1)
+            time.sleep(2.5)   # stay under Discord's rate limit
     for key, text in find_errors(prices, rates, state["last"]):
         if key not in state["sent"]:
             notify(text)
