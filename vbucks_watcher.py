@@ -90,6 +90,20 @@ def notify(text):
     if hook:
         requests.post(hook, json={"content": text}, timeout=15).raise_for_status()
 
+def report(prices, rates):
+    """One message per pack: every country, cheapest first (Discord caps at 2000 chars)."""
+    messages = []
+    for by_c in sorted(prices.values(), key=lambda b: next(iter(b.values()))[0]):
+        rows = []
+        for c, (title, amount, cur) in by_c.items():
+            usd = amount / rates[cur] if cur in rates else None
+            rows.append((usd if usd is not None else float("inf"), c, amount, cur, usd))
+        lines = [f"{c}  {amount:>12,.2f} {cur}  = " + (f"${usd:,.2f}" if usd is not None else "?")
+                 for _, c, amount, cur, usd in sorted(rows)]
+        title = next(iter(by_c.values()))[0]
+        messages.append(f"**{title}**\n```\n" + "\n".join(lines) + "\n```")
+    return messages
+
 def check(state):
     rates = requests.get("https://open.er-api.com/v6/latest/USD", timeout=30).json()["rates"]
     prices = {}
@@ -109,6 +123,13 @@ def check(state):
         if usd:
             best = min(usd, key=usd.get)
             print(f"{by_c[best][0]}: cheapest {best} ${usd[best]:.2f} ({len(usd)} countries)")
+    # Full list: on manual runs, and whenever a local price changes
+    changed = any(state["last"].get(f"{o}:{c}") != [v[1], v[2]]
+                  for o, by_c in prices.items() for c, v in by_c.items())
+    if changed or os.getenv("GITHUB_EVENT_NAME") == "workflow_dispatch":
+        for message in report(prices, rates):
+            notify(message)
+            time.sleep(1)
     for key, text in find_errors(prices, rates, state["last"]):
         if key not in state["sent"]:
             notify(text)
