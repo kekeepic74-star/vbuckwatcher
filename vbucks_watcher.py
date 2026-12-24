@@ -189,6 +189,19 @@ def save_site(state, prices, rates):
                                          "rates": rates, "offers": offers}))
         hist_file.write_text(json.dumps(history))
 
+LOCALES = dict(x.split("-")[::-1] for x in (
+    "es-AR de-AT en-AU pt-BR en-CA de-CH es-CL es-CO cs-CZ de-DE da-DK es-ES fi-FI fr-FR en-GB "
+    "el-GR en-HK hu-HU en-IE he-IL en-IN it-IT ja-JP ko-KR es-MX nl-NL nb-NO en-NZ pl-PL pt-PT "
+    "ro-RO ar-SA sv-SE en-SG sk-SK tr-TR zh-TW uk-UA en-US en-ZA").split())
+
+def store_link(parts):
+    """parts is ['xbox', id, country, amount] or [offer_id, country, amount]."""
+    if parts[0] == "xbox":   # xbox.com shows the price of the country in the address
+        locale = f"{LOCALES.get(parts[2], 'en')}-{parts[2]}"
+        return f"<https://www.xbox.com/{locale}/games/store/x/{parts[1]}>"
+    return (f"<https://store.epicgames.com/browse?q=V-Bucks>\n"
+            f"(Epic has no country links: the page shows your own region's price, not {parts[1]}'s)")
+
 def check(state):
     rates = requests.get("https://open.er-api.com/v6/latest/USD", timeout=30).json()["rates"]
     prices = {}
@@ -225,8 +238,7 @@ def check(state):
     for key, text in find_errors(prices, rates, state["last"]):
         if key not in state["sent"]:
             oid = key.split(":")
-            link = (f"https://www.xbox.com/en-US/games/store/x/{oid[1]}" if oid[0] == "xbox"
-                    else "https://store.epicgames.com/browse?q=V-Bucks")
+            link = store_link(oid)
             notify(text + "\n" + link, ping=True)
             state["sent"].append(key)
     for oid, by_c in prices.items():
