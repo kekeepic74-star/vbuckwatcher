@@ -5,21 +5,18 @@ on:
   workflow_dispatch:           # adds a "Run workflow" button
 concurrency:
   group: vbucks-watch
+permissions:
+  contents: write
 jobs:
   check:
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 15
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-python@v6
         with:
           python-version: "3.12"
       - run: pip install curl_cffi requests
-      - uses: actions/cache@v5   # keeps the last prices between runs
-        with:
-          path: vbucks_state.json
-          key: vbucks-state-${{ github.run_id }}
-          restore-keys: vbucks-state-
       - name: Discord test (manual runs only)
         if: github.event_name == 'workflow_dispatch'
         env:
@@ -30,3 +27,17 @@ jobs:
       - run: python vbucks_watcher.py --once
         env:
           DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+          SITE_URL: https://${{ github.repository_owner }}.github.io/${{ github.event.repository.name }}/
+      - name: Save prices for the website
+        run: |
+          git config user.name vbucks-bot
+          git config user.email bot@users.noreply.github.com
+          git add vbucks_state.json docs
+          git diff --cached --quiet || (git commit -m "Update prices" && git pull --rebase && git push)
+      - name: Alarm if the run crashed
+        if: failure()
+        env:
+          DISCORD_WEBHOOK: ${{ secrets.DISCORD_WEBHOOK }}
+        run: |
+          curl -sS -H "Content-Type: application/json" \
+            -d '{"content":"@everyone HEALTH: the vbucks-watch run failed, check the Actions tab"}' "$DISCORD_WEBHOOK"
