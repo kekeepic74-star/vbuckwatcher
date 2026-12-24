@@ -1,0 +1,29 @@
+<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>V-Bucks price watch</title>
+<style>
+:root{color-scheme:light dark}body{font:16px system-ui;max-width:640px;margin:auto;padding:16px}
+select{font:inherit;width:100%;padding:8px;margin:4px 0}table{width:100%;border-collapse:collapse}
+td{padding:6px;border-bottom:1px solid #8884}tr{cursor:pointer}pre{white-space:pre-wrap}
+</style>
+<h1>V-Bucks price watch</h1><p id="when">Loading…</p><select id="pick"></select>
+<table id="list"></table><h2>History</h2><pre id="hist">Tap a country.</pre>
+<script>
+const $=id=>document.getElementById(id);
+const get=f=>fetch(f+"?t="+Date.now()).then(r=>{if(!r.ok)throw 0;return r.json()});
+Promise.all([get("data.json"),get("history.json")]).then(([d,h])=>{
+  $("when").textContent="Prices last changed "+d.updated+". Cheapest first.";
+  const ft=([a,c])=>d.rates[c]?a/d.rates[c]*d.rates.HUF:Infinity;
+  Object.entries(d.offers).sort((a,b)=>a[1].title.localeCompare(b[1].title))
+    .forEach(([id,o])=>$("pick").add(new Option(o.title,id)));
+  const show=()=>{
+    const id=$("pick").value;$("list").replaceChildren();$("hist").textContent="Tap a country.";
+    Object.entries(d.offers[id].prices).sort((a,b)=>ft(a[1])-ft(b[1])).forEach(([cc,p])=>{
+      const row=$("list").insertRow();
+      [cc,p[0].toLocaleString()+" "+p[1],Math.round(ft(p)).toLocaleString()+" Ft"]
+        .forEach(t=>row.insertCell().textContent=t);
+      row.onclick=()=>$("hist").textContent=cc+"\n"+(h[id+":"+cc]||[]).map(x=>x.join("  ")).join("\n");
+    });
+  };
+  $("pick").onchange=show;show();
+}).catch(()=>$("when").textContent="No price data yet. Run the workflow once.");
+</script>
